@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tetris MVP</title>
+<style>
+body{margin:0;background:#111;color:#fff;font-family:Arial,sans-serif;display:flex;justify-content:center;align-items:center;height:100vh}
+.wrap{display:flex;gap:20px}
+canvas{background:#000;border:2px solid #444}
+.panel{width:180px}
+h2{margin-top:0}
+.small{color:#bbb;font-size:14px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+<canvas id="game" width="300" height="600"></canvas>
+<div class="panel">
+<h2>TETRIS MVP</h2>
+<div>점수: <span id="score">0</span></div>
+<div>레벨: <span id="level">1</span></div>
+<hr>
+<div>HOLD</div>
+<canvas id="hold" width="120" height="120"></canvas>
+<div>NEXT</div>
+<canvas id="next" width="120" height="360"></canvas>
+<div class="small">
+← → 이동<br>
+↓ 내리기<br>
+↑ 회전<br>
+Space 하드드롭<br>
+C 홀드<br>
+R 재시작
+</div>
+</div>
+</div>
+
+<script>
+const COLS=10, ROWS=20, SIZE=30;
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+const holdCanvas=document.getElementById('hold');
+const holdCtx=holdCanvas.getContext('2d');
+const nextCanvas=document.getElementById('next');
+const nextCtx=nextCanvas.getContext('2d');
+
+const colors=[null,'#00ffff','#0000ff','#ff8800','#ffff00','#00ff00','#aa00ff','#ff0000'];
+const shapes=[
+[[1,1,1,1]],
+[[2,0,0],[2,2,2]],
+[[0,0,3],[3,3,3]],
+[[4,4],[4,4]],
+[[0,5,5],[5,5,0]],
+[[0,6,0],[6,6,6]],
+[[7,7,0],[0,7,7]]
+];
+
+let board, player, bag=[], queue=[], hold=null, holdUsed=false, score=0, level=1;
+
+function createBoard(){ return Array.from({length:ROWS},()=>Array(COLS).fill(0)); }
+
+function refillBag(){
+ let arr=[0,1,2,3,4,5,6];
+ for(let i=arr.length-1;i>0;i--){
+   let j=Math.floor(Math.random()*(i+1));
+   [arr[i],arr[j]]=[arr[j],arr[i]];
+ }
+ bag.push(...arr);
+}
+
+function getPiece(){
+ if(bag.length===0) refillBag();
+ let t=bag.shift();
+ return {type:t,matrix:shapes[t].map(r=>[...r]),x:3,y:0};
+}
+
+function ensureQueue(){
+ while(queue.length<5) queue.push(getPiece());
+}
+
+function spawn(){
+ ensureQueue();
+ player=queue.shift();
+ ensureQueue();
+ holdUsed=false;
+ if(collide()) gameOver();
+}
+
+function rotate(m){
+ return m[0].map((_,i)=>m.map(r=>r[i]).reverse());
+}
+
+function collide(px=player.x,py=player.y,m=player.matrix){
+ for(let y=0;y<m.length;y++){
+  for(let x=0;x<m[y].length;x++){
+   if(!m[y][x]) continue;
+   let nx=px+x, ny=py+y;
+   if(nx<0||nx>=COLS||ny>=ROWS) return true;
+   if(ny>=0 && board[ny][nx]) return true;
+  }
+ }
+ return false;
+}
+
+function merge(){
+ player.matrix.forEach((r,y)=>r.forEach((v,x)=>{
+  if(v) board[player.y+y][player.x+x]=v;
+ }));
+}
+
+function clearLines(){
+ let lines=0;
+ outer:
+ for(let y=ROWS-1;y>=0;y--){
+  for(let x=0;x<COLS;x++) if(board[y][x]===0) continue outer;
+  board.splice(y,1);
+  board.unshift(Array(COLS).fill(0));
+  lines++; y++;
+ }
+ if(lines){
+  score += [0,100,300,500,800][lines] || lines*300;
+  level=Math.floor(score/1000)+1;
+  scoreEl.textContent=score;
+  levelEl.textContent=level;
+ }
+}
+
+function holdPiece(){
+ if(holdUsed) return;
+ if(hold===null){
+   hold=player.type;
+   spawn();
+ }else{
+   let temp=hold;
+   hold=player.type;
+   player={type:temp,matrix:shapes[temp].map(r=>[...r]),x:3,y:0};
+ }
+ holdUsed=true;
+}
+
+function drawCell(c,x,y,v,s=SIZE){
+ c.fillStyle=colors[v];
+ c.fillRect(x*s,y*s,s,s);
+ c.strokeStyle="#111";
+ c.strokeRect(x*s,y*s,s,s);
+}
+
+function drawMini(ctx2,type){
+ ctx2.clearRect(0,0,ctx2.canvas.width,ctx2.canvas.height);
+ if(type===null) return;
+ let m=shapes[type];
+ m.forEach((r,y)=>r.forEach((v,x)=>{ if(v) drawCell(ctx2,x+1,y+1,v,24);}));
+}
+
+function drawNext(){
+ nextCtx.clearRect(0,0,120,360);
+ queue.slice(0,5).forEach((p,i)=>{
+   p.matrix.forEach((r,y)=>r.forEach((v,x)=>{
+      if(v) drawCell(nextCtx,x+1,y+1+i*3,v,20);
+   }));
+ });
+}
+
+function ghostY(){
+ let y=player.y;
+ while(!collide(player.x,y+1,player.matrix)) y++;
+ return y;
+}
+
+function draw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ board.forEach((r,y)=>r.forEach((v,x)=>{ if(v) drawCell(ctx,x,y,v); }));
+
+ let gy=ghostY();
+ player.matrix.forEach((r,y)=>r.forEach((v,x)=>{
+   if(v){
+    ctx.globalAlpha=.25;
+    drawCell(ctx,player.x+x,gy+y,v);
+    ctx.globalAlpha=1;
+   }
+ }));
+
+ player.matrix.forEach((r,y)=>r.forEach((v,x)=>{
+   if(v) drawCell(ctx,player.x+x,player.y+y,v);
+ }));
+
+ drawMini(holdCtx,hold);
+ drawNext();
+}
+
+function drop(){
+ player.y++;
+ if(collide()){
+   player.y--;
+   merge();
+   clearLines();
+   spawn();
+ }
+}
+
+function gameOver(){
+ alert("게임 오버");
+ init();
+}
+
+document.addEventListener('keydown',e=>{
+ if(e.key==="ArrowLeft"){ player.x--; if(collide()) player.x++; }
+ if(e.key==="ArrowRight"){ player.x++; if(collide()) player.x--; }
+ if(e.key==="ArrowDown"){ drop(); }
+ if(e.key==="ArrowUp"){
+   let old=player.matrix;
+   player.matrix=rotate(player.matrix);
+   if(collide()) player.matrix=old;
+ }
+ if(e.code==="Space"){
+   while(!collide(player.x,player.y+1,player.matrix)) player.y++;
+   drop();
+ }
+ if(e.key==="c"||e.key==="C") holdPiece();
+ if(e.key==="r"||e.key==="R") init();
+});
+
+let scoreEl=document.getElementById("score");
+let levelEl=document.getElementById("level");
+
+let last=0, acc=0;
+function loop(t=0){
+ acc+=t-last; last=t;
+ let speed=Math.max(120,800-(level-1)*60);
+ if(acc>speed){ drop(); acc=0; }
+ draw();
+ requestAnimationFrame(loop);
+}
+
+function init(){
+ board=createBoard();
+ bag=[]; queue=[];
+ hold=null;
+ score=0; level=1;
+ scoreEl.textContent=0;
+ levelEl.textContent=1;
+ ensureQueue();
+ spawn();
+}
+
+init();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
